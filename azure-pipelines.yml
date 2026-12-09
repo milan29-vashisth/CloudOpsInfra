@@ -21,9 +21,10 @@ variables:
 
 stages:
 
-# 1. BOOTSTRAP
+# 1. BOOTSTRAP TERRAFORM BACKEND
 
 - stage: Bootstrap
+  displayName: Create Terraform Backend
   jobs:
     - job: CreateBackend
       steps:
@@ -76,9 +77,10 @@ stages:
                 --account-key "$KEY" \
                 --output none
 
-# 2. VALIDATE
+# 2. VALIDATE TERRAFORM
 
 - stage: Validate
+  displayName: Validate Terraform
   dependsOn: Bootstrap
   jobs:
     - job: Validate
@@ -94,15 +96,20 @@ stages:
             scriptLocation: inlineScript
             inlineScript: |
               set -e
+
               terraform fmt -check -recursive
+
               cd environments/dev
+
               export ARM_USE_CLI=true
+
               terraform init -backend=false
               terraform validate
 
-# 3. PLAN
+# 3. IMPORT EXISTING RESOURCE GROUP AND PLAN
 
 - stage: Plan
+  displayName: Terraform Import and Plan
   dependsOn: Validate
   jobs:
     - job: Plan
@@ -136,6 +143,18 @@ stages:
                 -backend-config="container_name=$(containerName)" \
                 -backend-config="key=$(stateKey)"
 
+              RESOURCE_ID="/subscriptions/6349a94a-bcc7-4da7-8f36-2f6bc3017bf7/resourceGroups/$(resourceGroup)"
+
+              if ! terraform state show module.resource_group.azurerm_resource_group.this >/dev/null 2>&1; then
+                terraform import \
+                  -var="resource_group_name=$(resourceGroup)" \
+                  -var="location=$(location)" \
+                  module.resource_group.azurerm_resource_group.this \
+                  "$RESOURCE_ID"
+              else
+                echo "Resource Group is already tracked in Terraform state."
+              fi
+
               terraform plan \
                 -var="resource_group_name=$(resourceGroup)" \
                 -var="location=$(location)" \
@@ -149,6 +168,7 @@ stages:
 # 4. APPROVAL AND APPLY
 
 - stage: Apply
+  displayName: Approval and Apply
   dependsOn: Plan
   jobs:
     - job: Approval
