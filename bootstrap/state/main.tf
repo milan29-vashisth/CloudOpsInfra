@@ -1,4 +1,3 @@
-
 resource "random_string" "suffix" {
   length  = 6
   special = false
@@ -7,7 +6,7 @@ resource "random_string" "suffix" {
 
 resource "azurerm_resource_group" "state" {
   name     = "cloudops-tfstate-rg"
-  location = "Central India"
+  location = "East US"
 
   tags = {
     Project   = "CloudOps"
