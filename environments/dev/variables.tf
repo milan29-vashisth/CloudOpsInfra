@@ -2,7 +2,7 @@
 variable "resource_group_name" {
   description = "Name of the CloudOps development resource group"
   type        = string
-  default     = "cloudops-dev-rg"
+  default     = "cloudops-dev-eastus-rg"
 }
 
 variable "location" {
