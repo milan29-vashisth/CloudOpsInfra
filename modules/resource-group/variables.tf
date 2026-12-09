@@ -1,4 +1,3 @@
-
 variable "name" {
   description = "Resource group name"
   type        = string
