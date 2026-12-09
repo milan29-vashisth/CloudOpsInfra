@@ -20,52 +20,211 @@ pool:
 variables:
   terraformVersion: '1.14.4'
   serviceConnection: 'cloud-infra-svc'
+  location: 'centralindia'
+  stateResourceGroup: 'cloudops-tfstate-rg'
+  storageAccount: 'cloudopsstate6349a94a'
+  containerName: 'tfstate'
+  stateKey: 'dev.tfstate'
 
 stages:
-  - stage: Validate
-    displayName: Terraform Validate
-    jobs:
-      - job: Validate
-        steps:
-          - task: TerraformInstaller@1
-            displayName: Install Terraform
-            inputs:
-              terraformVersion: $(terraformVersion)
 
-          - task: AzureCLI@2
-            displayName: Terraform Init and Validate
-            inputs:
-              azureSubscription: $(serviceConnection)
-              scriptType: bash
-              scriptLocation: inlineScript
-              inlineScript: |
-                cd environments/dev
-                export ARM_USE_CLI=true
+# 1. CREATE REMOTE STATE STORAGE
 
-                terraform fmt -check -recursive
-                terraform init -backend=false
-                terraform validate
+- stage: Bootstrap
+  displayName: Create Terraform Backend
+  jobs:
+    - job: CreateStorage
+      steps:
+        - task: AzureCLI@2
+          displayName: Create Azure Blob Storage
+          inputs:
+            azureSubscription: $(serviceConnection)
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -euo pipefail
 
-  - stage: Plan
-    displayName: Terraform Plan
-    dependsOn: Validate
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
-    jobs:
-      - job: Plan
-        steps:
-          - task: TerraformInstaller@1
-            inputs:
-              terraformVersion: $(terraformVersion)
+              az group create \
+                --name "$(stateResourceGroup)" \
+                --location "$(location)" \
+                --output none
 
-          - task: AzureCLI@2
-            displayName: Terraform Plan
-            inputs:
-              azureSubscription: $(serviceConnection)
-              scriptType: bash
-              scriptLocation: inlineScript
-              inlineScript: |
-                cd environments/dev
-                export ARM_USE_CLI=true
+              if ! az storage account show \
+                --name "$(storageAccount)" \
+                --resource-group "$(stateResourceGroup)" \
+                --output none 2>/dev/null; then
 
-                terraform init -backend=false
-                terraform plan -input=false
+                AVAILABLE=$(az storage account check-name \
+                  --name "$(storageAccount)" \
+                  --query nameAvailable -o tsv)
+
+                if [ "$AVAILABLE" != "true" ]; then
+                  echo "Storage account name unavailable."
+                  exit 1
+                fi
+
+                az storage account create \
+                  --name "$(storageAccount)" \
+                  --resource-group "$(stateResourceGroup)" \
+                  --location "$(location)" \
+                  --sku Standard_LRS \
+                  --kind StorageV2 \
+                  --https-only true \
+                  --min-tls-version TLS1_2 \
+                  --allow-blob-public-access false \
+                  --output none
+              fi
+
+              STORAGE_KEY=$(az storage account keys list \
+                --resource-group "$(stateResourceGroup)" \
+                --account-name "$(storageAccount)" \
+                --query '[0].value' -o tsv)
+
+              az storage container create \
+                --name "$(containerName)" \
+                --account-name "$(storageAccount)" \
+                --account-key "$STORAGE_KEY" \
+                --public-access off \
+                --output none
+
+              echo "Terraform backend is ready."
+
+# 2. VALIDATE TERRAFORM
+
+- stage: Validate
+  displayName: Terraform Validate
+  dependsOn: Bootstrap
+  jobs:
+    - job: Validate
+      steps:
+        - task: TerraformInstaller@1
+          inputs:
+            terraformVersion: $(terraformVersion)
+
+        - task: AzureCLI@2
+          displayName: Format and Validate
+          inputs:
+            azureSubscription: $(serviceConnection)
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -euo pipefail
+              terraform fmt -check -recursive
+
+              cd environments/dev
+              export ARM_USE_CLI=true
+
+              terraform init -backend=false -input=false
+              terraform validate
+
+# 3. TERRAFORM PLAN
+
+- stage: Plan
+  displayName: Terraform Plan
+  dependsOn: Validate
+  jobs:
+    - job: Plan
+      steps:
+        - task: TerraformInstaller@1
+          inputs:
+            terraformVersion: $(terraformVersion)
+
+        - task: AzureCLI@2
+          displayName: Generate Terraform Plan
+          inputs:
+            azureSubscription: $(serviceConnection)
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -euo pipefail
+              set +x
+
+              STORAGE_KEY=$(az storage account keys list \
+                --resource-group "$(stateResourceGroup)" \
+                --account-name "$(storageAccount)" \
+                --query '[0].value' -o tsv)
+
+              cd environments/dev
+
+              export ARM_USE_CLI=true
+
+              terraform init -input=false \
+                -backend-config="resource_group_name=$(stateResourceGroup)" \
+                -backend-config="storage_account_name=$(storageAccount)" \
+                -backend-config="container_name=$(containerName)" \
+                -backend-config="key=$(stateKey)" \
+                -backend-config="access_key=$STORAGE_KEY"
+
+              terraform plan -input=false -out=tfplan
+
+        - task: PublishPipelineArtifact@1
+          displayName: Save Terraform Plan
+          inputs:
+            targetPath: '$(Build.SourcesDirectory)/environments/dev/tfplan'
+            artifact: 'terraform-plan'
+
+# 4. WAIT FOR APPROVAL
+
+- stage: Approval
+  displayName: Approve Terraform Apply
+  dependsOn: Plan
+  jobs:
+    - job: WaitForApproval
+      pool: server
+      timeoutInMinutes: 1440
+      steps:
+        - task: ManualValidation@0
+          timeoutInMinutes: 1440
+          inputs:
+            notifyUsers: ''
+            instructions: 'Review the Terraform Plan before approving Azure infrastructure deployment.'
+            onTimeout: reject
+
+# 5. APPLY SAVED PLAN
+
+- stage: Apply
+  displayName: Terraform Apply
+  dependsOn: Approval
+  jobs:
+    - job: Apply
+      steps:
+        - task: TerraformInstaller@1
+          inputs:
+            terraformVersion: $(terraformVersion)
+
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            artifact: 'terraform-plan'
+            path: '$(Pipeline.Workspace)/terraform-plan'
+
+        - task: AzureCLI@2
+          displayName: Apply Approved Terraform Plan
+          inputs:
+            azureSubscription: $(serviceConnection)
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -euo pipefail
+              set +x
+
+              STORAGE_KEY=$(az storage account keys list \
+                --resource-group "$(stateResourceGroup)" \
+                --account-name "$(storageAccount)" \
+                --query '[0].value' -o tsv)
+
+              cd environments/dev
+
+              export ARM_USE_CLI=true
+
+              terraform init -input=false \
+                -backend-config="resource_group_name=$(stateResourceGroup)" \
+                -backend-config="storage_account_name=$(storageAccount)" \
+                -backend-config="container_name=$(containerName)" \
+                -backend-config="key=$(stateKey)" \
+                -backend-config="access_key=$STORAGE_KEY"
+
+              cp "$(Pipeline.Workspace)/terraform-plan/tfplan" ./tfplan
+
+              terraform apply -input=false -auto-approve tfplan
+
+              terraform output
