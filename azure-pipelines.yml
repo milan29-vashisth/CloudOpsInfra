@@ -10,18 +10,78 @@ pool:
 variables:
   terraformVersion: '1.14.4'
   serviceConnection: 'cloud-infra-svc'
-  resourceGroup: 'cloudops-dev-eastus-rg'
+
   location: 'East US'
-  stateResourceGroup: 'cloudops-tfstate-rg'
+  resourceGroup: 'cloudops-dev-eastus-rg'
+
+  stateResourceGroup: 'cloudops-tfstate-eastus-rg'
   storageAccount: 'cloudopsstate6349a94a'
   containerName: 'tfstate'
   stateKey: 'dev.tfstate'
 
 stages:
 
-# 1. VALIDATE
+# 1. BOOTSTRAP TERRAFORM BACKEND
+
+- stage: Bootstrap
+  displayName: Create Terraform Backend
+  jobs:
+    - job: CreateBackend
+      steps:
+        - task: AzureCLI@2
+          inputs:
+            azureSubscription: $(serviceConnection)
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -euo pipefail
+
+              az group create \
+                --name "$(stateResourceGroup)" \
+                --location "$(location)" \
+                --output none
+
+              if ! az storage account show \
+                --name "$(storageAccount)" \
+                --resource-group "$(stateResourceGroup)" \
+                --output none 2>/dev/null; then
+
+                AVAILABLE=$(az storage account check-name \
+                  --name "$(storageAccount)" \
+                  --query nameAvailable -o tsv)
+
+                if [ "$AVAILABLE" != "true" ]; then
+                  echo "Storage account name unavailable."
+                  exit 1
+                fi
+
+                az storage account create \
+                  --name "$(storageAccount)" \
+                  --resource-group "$(stateResourceGroup)" \
+                  --location "$(location)" \
+                  --sku Standard_LRS \
+                  --kind StorageV2 \
+                  --https-only true \
+                  --allow-blob-public-access false \
+                  --output none
+              fi
+
+              KEY=$(az storage account keys list \
+                --resource-group "$(stateResourceGroup)" \
+                --account-name "$(storageAccount)" \
+                --query '[0].value' -o tsv)
+
+              az storage container create \
+                --name "$(containerName)" \
+                --account-name "$(storageAccount)" \
+                --account-key "$KEY" \
+                --output none
+
+# 2. VALIDATE TERRAFORM
 
 - stage: Validate
+  displayName: Validate Terraform
+  dependsOn: Bootstrap
   jobs:
     - job: Validate
       steps:
@@ -36,16 +96,20 @@ stages:
             scriptLocation: inlineScript
             inlineScript: |
               set -e
-              cd environments/dev
-              export ARM_USE_CLI=true
 
               terraform fmt -check -recursive
+
+              cd environments/dev
+
+              export ARM_USE_CLI=true
+
               terraform init -backend=false
               terraform validate
 
-# 2. PLAN
+# 3. IMPORT EXISTING RESOURCE GROUP AND PLAN
 
 - stage: Plan
+  displayName: Terraform Import and Plan
   dependsOn: Validate
   jobs:
     - job: Plan
@@ -63,11 +127,13 @@ stages:
               set -e
               set +x
 
-              export ARM_USE_CLI=true
-              export ARM_ACCESS_KEY=$(az storage account keys list \
+              KEY=$(az storage account keys list \
                 --resource-group "$(stateResourceGroup)" \
                 --account-name "$(storageAccount)" \
                 --query '[0].value' -o tsv)
+
+              export ARM_ACCESS_KEY="$KEY"
+              export ARM_USE_CLI=true
 
               cd environments/dev
 
@@ -77,17 +143,16 @@ stages:
                 -backend-config="container_name=$(containerName)" \
                 -backend-config="key=$(stateKey)"
 
-              ADDRESS="module.resource_group.azurerm_resource_group.this"
+              RESOURCE_ID="/subscriptions/6349a94a-bcc7-4da7-8f36-2f6bc3017bf7/resourceGroups/$(resourceGroup)"
 
-              ID=$(az group show \
-                --name "$(resourceGroup)" \
-                --query id -o tsv 2>/dev/null || true)
-
-              if [ -n "$ID" ] && ! terraform state show "$ADDRESS" >/dev/null 2>&1; then
+              if ! terraform state show module.resource_group.azurerm_resource_group.this >/dev/null 2>&1; then
                 terraform import \
                   -var="resource_group_name=$(resourceGroup)" \
                   -var="location=$(location)" \
-                  "$ADDRESS" "$ID"
+                  module.resource_group.azurerm_resource_group.this \
+                  "$RESOURCE_ID"
+              else
+                echo "Resource Group is already tracked in Terraform state."
               fi
 
               terraform plan \
@@ -100,9 +165,10 @@ stages:
             targetPath: '$(Build.SourcesDirectory)/environments/dev/tfplan'
             artifact: 'terraform-plan'
 
-# 3. APPROVAL AND APPLY
+# 4. APPROVAL AND APPLY
 
 - stage: Apply
+  displayName: Approval and Apply
   dependsOn: Plan
   jobs:
     - job: Approval
@@ -135,11 +201,13 @@ stages:
               set -e
               set +x
 
-              export ARM_USE_CLI=true
-              export ARM_ACCESS_KEY=$(az storage account keys list \
+              KEY=$(az storage account keys list \
                 --resource-group "$(stateResourceGroup)" \
                 --account-name "$(storageAccount)" \
                 --query '[0].value' -o tsv)
+
+              export ARM_ACCESS_KEY="$KEY"
+              export ARM_USE_CLI=true
 
               cd environments/dev
 
@@ -150,4 +218,5 @@ stages:
                 -backend-config="key=$(stateKey)"
 
               cp "$(Pipeline.Workspace)/terraform-plan/tfplan" ./tfplan
-              terraform apply -auto-approve tfplan
+
+              terraform apply -input=false -auto-approve tfplan
