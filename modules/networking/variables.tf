@@ -37,3 +37,8 @@ variable "subnet_address_prefixes" {
   type        = list(string)
   default     = ["10.0.1.0/24"]
 }
+
+variable "admin_ip_address" {
+  description = "Your public IP address with /32 CIDR"
+  type        = string
+}

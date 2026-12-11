@@ -15,6 +15,7 @@ module "networking" {
   resource_group_name = "cloudops-dev-eastus-rg"
 
   address_space = ["10.0.0.0/16"]
+  admin_ip_address="192.168.1.10/32"
 
   tags = {
     Environment = "Dev"
