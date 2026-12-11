@@ -22,3 +22,8 @@ variable "tags" {
     Owner       = "DevOps"
   }
 }
+
+variable "admin_ip_address" {
+  description = "Public IP address allowed to access VM through SSH"
+  type        = string
+}
