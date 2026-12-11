@@ -24,7 +24,3 @@ output "subnet_name" {
   value       = azurerm_subnet.subnet.name
 }
 
-output "nsg_id" {
-  description = "Network Security Group ID"
-  value       = azurerm_network_security_group.nsg.id
-}
