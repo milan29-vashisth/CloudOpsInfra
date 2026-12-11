@@ -17,7 +17,7 @@ module "networking" {
 
   address_space = ["10.0.0.0/16"]
 
-admin_ip_address = "YOUR_PUBLIC_IP/32"
+  admin_ip_address = var.admin_ip_address
 
   tags = var.tags
 }
