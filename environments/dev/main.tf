@@ -21,3 +21,17 @@ module "networking" {
 
   tags = var.tags
 }
+module "vm" {
+  source = "../../modules/vm"
+
+  vm_name            = "cloudops-dev-vm"
+  location           = var.location
+  resource_group_name = var.resource_group_name
+  subnet_id          = module.networking.subnet_id
+
+  vm_size       = "Standard_B2s"
+  admin_username = "azureadmin"
+  admin_password = var.admin_password
+
+  tags = var.tags
+}

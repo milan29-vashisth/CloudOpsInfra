@@ -26,3 +26,8 @@ variable "admin_ip_address" {
   description = "Your public IPv4 address with /32 CIDR for SSH access"
   type        = string
 }
+variable "admin_password" {
+  description = "Linux VM administrator password"
+  type        = string
+  sensitive   = true
+}
