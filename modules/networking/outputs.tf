@@ -13,3 +13,13 @@ output "vnet_address_space" {
   description = "Virtual Network address space"
   value       = azurerm_virtual_network.vnet.address_space
 }
+
+output "subnet_id" {
+  description = "Subnet resource ID"
+  value       = azurerm_subnet.subnet.id
+}
+
+output "subnet_name" {
+  description = "Subnet name"
+  value       = azurerm_subnet.subnet.name
+}

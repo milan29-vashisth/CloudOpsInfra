@@ -25,3 +25,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "subnet_name" {
+  description = "Subnet name"
+  type        = string
+  default     = "cloudops-dev-subnet"
+}
+
+variable "subnet_address_prefixes" {
+  description = "Subnet address prefixes"
+  type        = list(string)
+  default     = ["10.0.1.0/24"]
+}
