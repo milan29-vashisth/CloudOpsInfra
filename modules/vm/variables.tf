@@ -42,3 +42,7 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+variable "admin_ip" {
+  description = "Public IP allowed to access VM through SSH"
+  type        = string
+}

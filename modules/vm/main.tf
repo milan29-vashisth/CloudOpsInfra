@@ -9,6 +9,31 @@ resource "azurerm_public_ip" "vm_pip" {
   tags = var.tags
 }
 
+# Network Security Group
+resource "azurerm_network_security_group" "vm_nsg" {
+  name                = "${var.vm_name}-nsg"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+
+  tags = var.tags
+}
+
+# Allow SSH from your public IP
+resource "azurerm_network_security_rule" "allow_ssh" {
+  name                        = "Allow-SSH"
+  priority                    = 300
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "22"
+  source_address_prefix       = var.admin_ip
+  destination_address_prefix  = "*"
+
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.vm_nsg.name
+}
+
 resource "azurerm_network_interface" "vm_nic" {
   name                = "${var.vm_name}-nic"
   location            = var.location
@@ -22,6 +47,12 @@ resource "azurerm_network_interface" "vm_nic" {
   }
 
   tags = var.tags
+}
+
+# Attach NSG to NIC
+resource "azurerm_network_interface_security_group_association" "vm_nsg_association" {
+  network_interface_id      = azurerm_network_interface.vm_nic.id
+  network_security_group_id = azurerm_network_security_group.vm_nsg.id
 }
 
 resource "azurerm_linux_virtual_machine" "vm" {
