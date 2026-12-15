@@ -1,3 +1,4 @@
+
 trigger:
   branches:
     include:
@@ -105,7 +106,7 @@ stages:
           terraform init -backend=false -input=false
           terraform validate
 
-# 3. PLAN
+# 3. PLAN AND IMPORT
 
 - stage: Plan
   displayName: Terraform Import and Plan
@@ -149,6 +150,8 @@ stages:
             -backend-config="container_name=$(containerName)" \
             -backend-config="key=$(stateKey)"
 
+          # Import Resource Group if not tracked
+
           RESOURCE_ID="/subscriptions/6349a94a-bcc7-4da7-8f36-2f6bc3017bf7/resourceGroups/$(resourceGroup)"
 
           if ! terraform state show module.resource_group.azurerm_resource_group.this >/dev/null 2>&1; then
@@ -161,8 +164,31 @@ stages:
               "$RESOURCE_ID"
 
           else
-            echo "Resource Group is already tracked in Terraform state."
+            echo "Resource Group is already tracked."
           fi
+
+          # Import existing NIC-NSG association if not tracked
+
+          NIC_ID="/subscriptions/6349a94a-bcc7-4da7-8f36-2f6bc3017bf7/resourceGroups/$(resourceGroup)/providers/Microsoft.Network/networkInterfaces/cloudops-dev-vm-nic"
+
+          NSG_ID="/subscriptions/6349a94a-bcc7-4da7-8f36-2f6bc3017bf7/resourceGroups/$(resourceGroup)/providers/Microsoft.Network/networkSecurityGroups/cloudops-dev-vm-nsg"
+
+          ASSOCIATION_ID="${NIC_ID}|${NSG_ID}"
+
+          if ! terraform state show module.vm.azurerm_network_interface_security_group_association.vm_nsg_association >/dev/null 2>&1; then
+
+            terraform import -input=false \
+              -var-file=terraform.tfvars \
+              -var="resource_group_name=$(resourceGroup)" \
+              -var="location=$(location)" \
+              module.vm.azurerm_network_interface_security_group_association.vm_nsg_association \
+              "$ASSOCIATION_ID"
+
+          else
+            echo "NIC-NSG association is already tracked."
+          fi
+
+          # Generate Terraform Plan
 
           terraform plan -input=false \
             -var-file=terraform.tfvars \
