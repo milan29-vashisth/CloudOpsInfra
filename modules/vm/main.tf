@@ -20,15 +20,15 @@ resource "azurerm_network_security_group" "vm_nsg" {
 
 # Allow SSH from your public IP
 resource "azurerm_network_security_rule" "allow_ssh" {
-  name                        = "Allow-SSH"
-  priority                    = 300
-  direction                   = "Inbound"
-  access                      = "Allow"
-  protocol                    = "Tcp"
-  source_port_range           = "*"
-  destination_port_range      = "22"
-  source_address_prefix       = var.admin_ip
-  destination_address_prefix  = "*"
+  name                       = "Allow-SSH"
+  priority                   = 300
+  direction                  = "Inbound"
+  access                     = "Allow"
+  protocol                   = "Tcp"
+  source_port_range          = "*"
+  destination_port_range     = "22"
+  source_address_prefix      = var.admin_ip
+  destination_address_prefix = "*"
 
   resource_group_name         = var.resource_group_name
   network_security_group_name = azurerm_network_security_group.vm_nsg.name
@@ -64,7 +64,7 @@ resource "azurerm_linux_virtual_machine" "vm" {
   admin_username                  = var.admin_username
   admin_password                  = var.admin_password
   disable_password_authentication = false
-
+  custom_data                     = base64encode(file("${path.module}/cloud-init.yaml"))
   network_interface_ids = [
     azurerm_network_interface.vm_nic.id
   ]
